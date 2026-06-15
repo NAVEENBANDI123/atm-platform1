@@ -34,9 +34,3 @@ logs/
 .DS_Store
 Thumbs.db
 /.metadata/
-
-
-# Environment files - never commit real secrets (keep the *.example templates)
-.env.*
-!.env.example
-!.env.prod.example
