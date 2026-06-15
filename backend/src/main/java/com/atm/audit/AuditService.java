@@ -1,7 +1,6 @@
 package com.atm.audit;
 
 import com.atm.entity.AuditLog;
-import com.atm.repository.AuditLogRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -9,8 +8,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -33,7 +30,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AuditService {
 
-    private final AuditLogRepository auditLogRepository;
+    private final AuditLogWriter auditLogWriter;
 
     public void record(String action, String entityType, String entityId, String details) {
         record(action, entityType, entityId, details, null, null, null);
@@ -44,7 +41,15 @@ public class AuditService {
         record(action, entityType, entityId, details, oldValue, newValue, null);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    /**
+     * Builds the audit entry and hands it to {@link AuditLogWriter} for
+     * persistence in a brand-new transaction. This method is deliberately
+     * <strong>not</strong> {@code @Transactional}: the {@code REQUIRES_NEW}
+     * boundary lives on {@link AuditLogWriter#persist(AuditLog)} so it is
+     * actually engaged (a self-invocation would silently bypass it), and the
+     * surrounding {@code try/catch} sits outside that boundary so a failed
+     * audit write can never mark the caller's transaction rollback-only.
+     */
     public void record(String action, String entityType, String entityId, String details,
                        String oldValue, String newValue, String overrideUsername) {
         try {
@@ -59,7 +64,7 @@ public class AuditService {
                     .newValue(truncate(newValue, 2000))
                     .ipAddress(currentIp())
                     .build();
-            auditLogRepository.save(entry);
+            auditLogWriter.persist(entry);
         } catch (Exception ex) {
             log.warn("Failed to write audit log for action {}: {}", action, ex.getMessage());
         }
