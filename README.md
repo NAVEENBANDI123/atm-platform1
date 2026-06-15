@@ -76,10 +76,6 @@ docker compose up --build
 - API:      http://localhost:8080/api/v1
 - Swagger:  http://localhost:8080/swagger-ui.html
 
-> **New here? Read the full step-by-step [Setup & Run Guide](docs/SETUP-AND-RUN.md)** —
-> it covers running from scratch (with and without Docker), configuration,
-> production deployment via GHCR images, observability and troubleshooting.
-
 ## Run locally (without Docker)
 **Database** — start PostgreSQL and create a DB `atm` (user/pass `atm`/`atm`), or point env vars at your own.
 
