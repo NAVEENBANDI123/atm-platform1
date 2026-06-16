@@ -6,6 +6,8 @@ const EMPLOYEE = '/api/v1/auth/employee';
 export const authApi = {
   // ---- Customer ----
   customerLogin: (payload) => axiosClient.post(`${CUSTOMER}/login`, payload),
+  customerVerifyOtp: (payload) =>
+    axiosClient.post(`${CUSTOMER}/verify-otp`, payload),
   customerRegister: (payload) =>
     axiosClient.post(`${CUSTOMER}/register`, payload),
   customerForgotPassword: (payload) =>
@@ -19,6 +21,8 @@ export const authApi = {
 
   // ---- Employee ----
   employeeLogin: (payload) => axiosClient.post(`${EMPLOYEE}/login`, payload),
+  employeeVerifyOtp: (payload) =>
+    axiosClient.post(`${EMPLOYEE}/verify-otp`, payload),
   employeeForgotPassword: (payload) =>
     axiosClient.post(`${EMPLOYEE}/forgot-password`, payload),
   employeeResetPassword: (payload) =>

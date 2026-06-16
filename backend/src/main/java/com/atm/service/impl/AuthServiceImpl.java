@@ -7,8 +7,10 @@ import com.atm.dto.request.ForgotPasswordRequest;
 import com.atm.dto.request.LoginRequest;
 import com.atm.dto.request.RefreshTokenRequest;
 import com.atm.dto.request.ResetPasswordRequest;
+import com.atm.dto.request.VerifyOtpRequest;
 import com.atm.dto.response.AuthResponse;
 import com.atm.dto.response.CustomerRegistrationResponse;
+import com.atm.dto.response.LoginInitResponse;
 import com.atm.entity.CustomerProfile;
 import com.atm.entity.CustomerStatus;
 import com.atm.entity.KycStatus;
@@ -36,6 +38,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -160,7 +163,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public AuthResponse customerLogin(LoginRequest request) {
+    public LoginInitResponse customerLogin(LoginRequest request) {
         User user = authenticate(request);
         if (user.getUserType() != UserType.CUSTOMER) {
             throw new BadRequestException("Please use the employee portal to sign in.");
@@ -178,14 +181,12 @@ public class AuthServiceImpl implements AuthService {
                     throw new BadRequestException("Your account is disabled.");
             case ACTIVE -> { /* allow */ }
         }
-        auditService.record("LOGIN_SUCCESS", "USER", String.valueOf(user.getId()),
-                "Customer login: " + user.getUsername());
-        return buildAuthResponse(user);
+        return beginLogin(user, UserType.CUSTOMER);
     }
 
     @Override
     @Transactional
-    public AuthResponse employeeLogin(LoginRequest request) {
+    public LoginInitResponse employeeLogin(LoginRequest request) {
         User user = authenticate(request);
         if (user.getUserType() != UserType.EMPLOYEE) {
             throw new BadRequestException("Please use the customer portal to sign in.");
@@ -194,9 +195,19 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Your employee account is " + user.getStatus().name().toLowerCase()
                     + ". Please contact your administrator.");
         }
-        auditService.record("LOGIN_SUCCESS", "USER", String.valueOf(user.getId()),
-                "Employee login: " + user.getUsername());
-        return buildAuthResponse(user);
+        return beginLogin(user, UserType.EMPLOYEE);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse customerVerifyOtp(VerifyOtpRequest request) {
+        return verifyOtp(request, UserType.CUSTOMER);
+    }
+
+    @Override
+    @Transactional
+    public AuthResponse employeeVerifyOtp(VerifyOtpRequest request) {
+        return verifyOtp(request, UserType.EMPLOYEE);
     }
 
     // ---------- Refresh / logout ----------
@@ -210,7 +221,23 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Refresh token expired or revoked");
         }
         User user = stored.getUser();
-        String accessToken = tokenProvider.generateAccessToken(user.getUsername(), roleNames(user));
+
+        // Idle timeout: if the session has been inactive too long, terminate it.
+        int idleMin = appProperties.getSession().getIdleTimeoutMinutes();
+        if (idleMin > 0 && user.getSessionLastActiveAt() != null
+                && user.getSessionLastActiveAt().plusMinutes(idleMin).isBefore(LocalDateTime.now())) {
+            endSession(user);
+            auditService.record("SESSION_IDLE_LOGOUT", "USER", String.valueOf(user.getId()),
+                    "Session expired after " + idleMin + " min of inactivity");
+            throw new BadRequestException("Your session expired due to inactivity. Please sign in again.");
+        }
+
+        // A refresh is activity: keep the session alive and re-bind the access token to it.
+        user.setSessionLastActiveAt(LocalDateTime.now());
+        userRepository.save(user);
+
+        String accessToken = tokenProvider.generateAccessToken(
+                user.getUsername(), roleNames(user), user.getSessionId());
 
         return AuthResponse.builder()
                 .accessToken(accessToken)
@@ -227,7 +254,11 @@ public class AuthServiceImpl implements AuthService {
         refreshTokenRepository.findByToken(request.refreshToken()).ifPresent(token -> {
             token.setRevoked(true);
             refreshTokenRepository.save(token);
-            auditService.record("LOGOUT", "USER", String.valueOf(token.getUser().getId()), null);
+            User user = token.getUser();
+            user.setSessionId(null);
+            user.setSessionLastActiveAt(null);
+            userRepository.save(user);
+            auditService.record("LOGOUT", "USER", String.valueOf(user.getId()), null);
         });
     }
 
@@ -316,8 +347,112 @@ public class AuthServiceImpl implements AuthService {
         return user;
     }
 
-    private AuthResponse buildAuthResponse(User user) {
-        String accessToken = tokenProvider.generateAccessToken(user.getUsername(), roleNames(user));
+    private static final String OTP_PURPOSE = "OTP_LOGIN";
+    private static final SecureRandom RNG = new SecureRandom();
+
+    /** Step 1 outcome: send an OTP challenge (2FA on) or issue tokens directly (2FA off). */
+    private LoginInitResponse beginLogin(User user, UserType expectedType) {
+        if (!appProperties.getOtp().isEnabled()) {
+            auditService.record("LOGIN_SUCCESS", "USER", String.valueOf(user.getId()),
+                    expectedType.name() + " login (OTP disabled): " + user.getUsername());
+            return LoginInitResponse.builder()
+                    .otpRequired(false)
+                    .auth(startSessionAndBuildAuth(user))
+                    .build();
+        }
+
+        AppProperties.Otp otp = appProperties.getOtp();
+        String code = generateNumericCode(otp.getLength());
+        user.setOtpCodeHash(passwordEncoder.encode(code));
+        user.setOtpExpiresAt(LocalDateTime.now().plusSeconds(otp.getTtlSeconds()));
+        user.setOtpAttempts(0);
+        userRepository.save(user);
+
+        String challenge = tokenProvider.generatePurposeToken(
+                user.getUsername(), OTP_PURPOSE, otp.getChallengeTtlSeconds() * 1000L);
+
+        emailService.send(user.getEmail(),
+                "Your login verification code",
+                "login-otp",
+                Map.of("name", user.getFullName(),
+                        "code", code,
+                        "minutes", Math.max(1, otp.getTtlSeconds() / 60)));
+
+        auditService.record("LOGIN_OTP_SENT", "USER", String.valueOf(user.getId()),
+                expectedType.name() + " OTP sent to " + maskEmail(user.getEmail()));
+
+        return LoginInitResponse.builder()
+                .otpRequired(true)
+                .otpToken(challenge)
+                .otpDestination(maskEmail(user.getEmail()))
+                .otpExpiresInSeconds(otp.getTtlSeconds())
+                .build();
+    }
+
+    /** Step 2: validate the emailed code against the challenge token, then issue tokens. */
+    private AuthResponse verifyOtp(VerifyOtpRequest request, UserType expectedType) {
+        String token = request.otpToken();
+        if (!tokenProvider.isValid(token) || !OTP_PURPOSE.equals(tokenProvider.getPurpose(token))) {
+            throw new BadRequestException("Your verification session has expired. Please sign in again.");
+        }
+        String username = tokenProvider.getUsername(token);
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new BadRequestException("Invalid verification request."));
+        if (user.getUserType() != expectedType) {
+            throw new BadRequestException("Please use the correct portal to sign in.");
+        }
+        if (user.getOtpCodeHash() == null || user.getOtpExpiresAt() == null) {
+            throw new BadRequestException("No pending verification. Please sign in again.");
+        }
+        if (LocalDateTime.now().isAfter(user.getOtpExpiresAt())) {
+            clearOtp(user);
+            userRepository.save(user);
+            throw new BadRequestException("Your code has expired. Please sign in again.");
+        }
+        if (user.getOtpAttempts() >= appProperties.getOtp().getMaxAttempts()) {
+            clearOtp(user);
+            userRepository.save(user);
+            throw new BadRequestException("Too many incorrect attempts. Please sign in again.");
+        }
+        if (!passwordEncoder.matches(request.code(), user.getOtpCodeHash())) {
+            user.setOtpAttempts(user.getOtpAttempts() + 1);
+            userRepository.save(user);
+            auditService.record("LOGIN_OTP_FAILED", "USER", String.valueOf(user.getId()),
+                    "Incorrect OTP, attempt " + user.getOtpAttempts());
+            throw new BadRequestException("Incorrect verification code.");
+        }
+
+        clearOtp(user);
+        AuthResponse auth = startSessionAndBuildAuth(user);
+        auditService.record("LOGIN_SUCCESS", "USER", String.valueOf(user.getId()),
+                expectedType.name() + " login (OTP verified): " + user.getUsername());
+        return auth;
+    }
+
+    private void clearOtp(User user) {
+        user.setOtpCodeHash(null);
+        user.setOtpExpiresAt(null);
+        user.setOtpAttempts(0);
+    }
+
+    /**
+     * Opens a fresh single active session for the user (revoking any previous
+     * one) and returns access + refresh tokens. The access token carries the
+     * new session id so older tokens become unusable.
+     */
+    private AuthResponse startSessionAndBuildAuth(User user) {
+        if (appProperties.getSession().isSingleSessionEnabled()) {
+            // Terminate any previous session: its refresh tokens are revoked and,
+            // because the session id below changes, its access tokens stop validating.
+            refreshTokenRepository.revokeAllForUser(user);
+        }
+        String sessionId = UUID.randomUUID().toString().replace("-", "");
+        user.setSessionId(sessionId);
+        user.setSessionLastActiveAt(LocalDateTime.now());
+        userRepository.save(user);
+
+        String accessToken = tokenProvider.generateAccessToken(
+                user.getUsername(), roleNames(user), sessionId);
         RefreshToken refreshToken = createRefreshToken(user);
         return AuthResponse.builder()
                 .accessToken(accessToken)
@@ -326,6 +461,33 @@ public class AuthServiceImpl implements AuthService {
                 .expiresInMs(tokenProvider.getAccessTokenExpirationMs())
                 .user(userMapper.toResponse(user))
                 .build();
+    }
+
+    /** Ends a session: clears the session id and revokes all refresh tokens. */
+    private void endSession(User user) {
+        user.setSessionId(null);
+        user.setSessionLastActiveAt(null);
+        userRepository.save(user);
+        refreshTokenRepository.revokeAllForUser(user);
+    }
+
+    private static String generateNumericCode(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(RNG.nextInt(10));
+        }
+        return sb.toString();
+    }
+
+    private static String maskEmail(String email) {
+        if (email == null || !email.contains("@")) {
+            return "your registered email";
+        }
+        int at = email.indexOf('@');
+        String local = email.substring(0, at);
+        String domain = email.substring(at);
+        String shown = local.isEmpty() ? "" : local.substring(0, 1);
+        return shown + "***" + domain;
     }
 
     private RefreshToken createRefreshToken(User user) {

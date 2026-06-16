@@ -6,8 +6,10 @@ import com.atm.dto.request.ForgotPasswordRequest;
 import com.atm.dto.request.LoginRequest;
 import com.atm.dto.request.RefreshTokenRequest;
 import com.atm.dto.request.ResetPasswordRequest;
+import com.atm.dto.request.VerifyOtpRequest;
 import com.atm.dto.response.AuthResponse;
 import com.atm.dto.response.CustomerRegistrationResponse;
+import com.atm.dto.response.LoginInitResponse;
 import com.atm.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,10 +45,21 @@ public class CustomerAuthController {
                 .body(ApiResponse.success(resp, resp.message()));
     }
 
-    @Operation(summary = "Customer login (blocked while PENDING_APPROVAL/REJECTED/SUSPENDED)")
+    @Operation(summary = "Customer login step 1 (password). Returns an OTP challenge when 2FA is enabled.")
     @PostMapping("/login")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.ok(ApiResponse.success(authService.customerLogin(request), "Login successful"));
+    public ResponseEntity<ApiResponse<LoginInitResponse>> login(@Valid @RequestBody LoginRequest request) {
+        LoginInitResponse resp = authService.customerLogin(request);
+        String message = resp.otpRequired()
+                ? "A verification code has been sent to " + resp.otpDestination()
+                : "Login successful";
+        return ResponseEntity.ok(ApiResponse.success(resp, message));
+    }
+
+    @Operation(summary = "Customer login step 2: verify the emailed one-time code")
+    @PostMapping("/verify-otp")
+    public ResponseEntity<ApiResponse<AuthResponse>> verifyOtp(@Valid @RequestBody VerifyOtpRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.success(authService.customerVerifyOtp(request), "Login successful"));
     }
 
     @Operation(summary = "Verify identity to obtain a password reset token (customer)")

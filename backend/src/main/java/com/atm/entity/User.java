@@ -64,6 +64,28 @@ public class User extends BaseEntity {
     @Column(name = "lock_time")
     private LocalDateTime lockTime;
 
+    // ----- Login OTP (two-factor). Cleared once a code is consumed. -----
+
+    @Column(name = "otp_code_hash", length = 100)
+    private String otpCodeHash;
+
+    @Column(name = "otp_expires_at")
+    private LocalDateTime otpExpiresAt;
+
+    @Column(name = "otp_attempts", nullable = false)
+    @Builder.Default
+    private int otpAttempts = 0;
+
+    // ----- Server-side session controls (single active session + idle timeout) -----
+
+    /** Identifier of the user's current active session; embedded in the access token. */
+    @Column(name = "session_id", length = 64)
+    private String sessionId;
+
+    /** Last time an authenticated request was seen; drives the idle timeout. */
+    @Column(name = "session_last_active_at")
+    private LocalDateTime sessionLastActiveAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "user_type", nullable = false, length = 20)
     @Builder.Default
