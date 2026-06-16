@@ -5,19 +5,32 @@ import com.atm.dto.request.ForgotPasswordRequest;
 import com.atm.dto.request.LoginRequest;
 import com.atm.dto.request.RefreshTokenRequest;
 import com.atm.dto.request.ResetPasswordRequest;
+import com.atm.dto.request.VerifyOtpRequest;
 import com.atm.dto.response.AuthResponse;
 import com.atm.dto.response.CustomerRegistrationResponse;
+import com.atm.dto.response.LoginInitResponse;
 
 public interface AuthService {
 
     /** Customer self-service registration. Lands in PENDING_APPROVAL. No login is issued. */
     CustomerRegistrationResponse registerCustomer(CustomerRegisterRequest request);
 
-    /** Login restricted to {@code USER_TYPE = CUSTOMER}. Blocked until APPROVED. */
-    AuthResponse customerLogin(LoginRequest request);
+    /**
+     * Customer login step 1 (username + password). Restricted to
+     * {@code USER_TYPE = CUSTOMER} and blocked until APPROVED. When OTP is
+     * enabled this emails a code and returns a challenge; otherwise it returns
+     * the issued tokens directly.
+     */
+    LoginInitResponse customerLogin(LoginRequest request);
 
-    /** Login restricted to {@code USER_TYPE = EMPLOYEE} (any banking role). */
-    AuthResponse employeeLogin(LoginRequest request);
+    /** Employee login step 1 (username + password). Restricted to {@code USER_TYPE = EMPLOYEE}. */
+    LoginInitResponse employeeLogin(LoginRequest request);
+
+    /** Customer login step 2: verify the emailed OTP and issue tokens. */
+    AuthResponse customerVerifyOtp(VerifyOtpRequest request);
+
+    /** Employee login step 2: verify the emailed OTP and issue tokens. */
+    AuthResponse employeeVerifyOtp(VerifyOtpRequest request);
 
     AuthResponse refresh(RefreshTokenRequest request);
 

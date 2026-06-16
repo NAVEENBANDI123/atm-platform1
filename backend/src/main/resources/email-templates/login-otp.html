@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head><meta charset="UTF-8"><title>Login verification code</title></head>
+<body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">
+  <h2 style="color:#0d47a1">Your login verification code</h2>
+  <p>Hi <span th:text="${name}">Customer</span>,</p>
+  <p>Use the one-time code below to complete your sign-in. It expires in
+     <span th:text="${minutes}">5</span> minute(s):</p>
+  <p style="font-size:28px;font-weight:bold;letter-spacing:6px;background:#f3f4f6;
+            padding:14px 18px;border-radius:8px;display:inline-block"
+     th:text="${code}">123456</p>
+  <p>If you did not try to sign in, please ignore this email and consider changing
+     your password.</p>
+</body>
+</html>

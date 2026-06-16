@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import CustomerLayout from './components/CustomerLayout.jsx';
 import EmployeeLayout from './components/EmployeeLayout.jsx';
 import ProtectedRoute from './routes/ProtectedRoute.jsx';
+import SessionWatcher from './components/SessionWatcher.jsx';
 
 import CustomerLoginPage from './pages/customer/CustomerLoginPage.jsx';
 import CustomerRegisterPage from './pages/customer/CustomerRegisterPage.jsx';
@@ -56,7 +57,9 @@ function HomeRedirect() {
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <SessionWatcher />
+      <Routes>
       {/* Public auth */}
       <Route path="/customer/login" element={<CustomerLoginPage />} />
       <Route path="/customer/register" element={<CustomerRegisterPage />} />
@@ -184,6 +187,7 @@ export default function App() {
 
       <Route path="/" element={<HomeRedirect />} />
       <Route path="*" element={<HomeRedirect />} />
-    </Routes>
+      </Routes>
+    </>
   );
 }

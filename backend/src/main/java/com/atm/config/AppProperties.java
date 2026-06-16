@@ -21,6 +21,8 @@ public class AppProperties {
     private final Mail mail = new Mail();
     private final Banking banking = new Banking();
     private final Demo demo = new Demo();
+    private final Otp otp = new Otp();
+    private final Session session = new Session();
 
     @Getter
     @Setter
@@ -86,5 +88,44 @@ public class AppProperties {
 
         /** Plain-text password assigned to all demo users when resetPasswords is true. */
         private String defaultPassword = "password";
+    }
+
+    /**
+     * One-time-password (2FA) settings for the login flow. When {@link #enabled}
+     * is true, a successful username/password check issues a short-lived OTP
+     * (emailed to the user) plus a signed challenge token; the caller must then
+     * present the code to {@code /verify-otp} to receive access/refresh tokens.
+     */
+    @Getter
+    @Setter
+    public static class Otp {
+        /** Master switch for login OTP / two-factor verification. */
+        private boolean enabled = true;
+        /** Number of numeric digits in the generated code. */
+        private int length = 6;
+        /** How long the emailed code stays valid. */
+        private int ttlSeconds = 300;
+        /** Wrong-code attempts allowed before the code is invalidated. */
+        private int maxAttempts = 5;
+        /** Validity of the signed challenge token returned by the login step. */
+        private int challengeTtlSeconds = 600;
+    }
+
+    /**
+     * Server-side session controls layered on top of the stateless JWTs:
+     * a single active session per user and an idle (inactivity) timeout.
+     */
+    @Getter
+    @Setter
+    public static class Session {
+        /** When true, a new login terminates any previous session for the user. */
+        private boolean singleSessionEnabled = true;
+        /** Minutes of inactivity after which a session is force-logged-out (0 disables). */
+        private int idleTimeoutMinutes = 10;
+        /**
+         * Only persist a new "last active" timestamp when at least this many seconds
+         * have elapsed, to avoid a DB write on every single request.
+         */
+        private int activityWriteThrottleSeconds = 60;
     }
 }
